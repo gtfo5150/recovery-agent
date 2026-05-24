@@ -139,6 +139,91 @@ recovery-agent restore ~/Backups/backup_20260524_120000 ~/Restored
 recovery-agent restore ~/Backups/backup_20260524_120000 ~/Restored --no-verify
 ```
 
+## Real-World Workflows
+
+### Recover photos from a corrupted SD card
+
+```bash
+# 1. Create a disk image first (safer than carving directly from device)
+sudo dd if=/dev/disk4 of=~/sdcard.img bs=4m status=progress
+
+# 2. Carve images from the disk image
+recovery-agent carve ~/sdcard.img --types jpeg,png,gif -o ~/recovered_photos
+
+# 3. Quick-check the recovered files for corruption
+recovery-agent check ~/recovered_photos
+```
+
+### Set up integrity monitoring for a project
+
+```bash
+# 1. Generate a baseline manifest after a known-good state
+recovery-agent manifest ~/project -o ~/project_baseline.json
+
+# 2. Later, verify nothing was corrupted or tampered with
+recovery-agent verify ~/project_baseline.json
+
+# 3. Regenerate after intentional changes
+recovery-agent manifest ~/project -o ~/project_baseline.json
+```
+
+### Automated backup with exclusions
+
+```bash
+# Back up source code, skip build artifacts and dependencies
+recovery-agent backup ~/myapp ~/Backups \
+  -e py,js,ts,json,yaml,md,sql \
+  -x node_modules,.git,__pycache__,dist,build,.venv
+
+# List available backup versions
+recovery-agent backups ~/Backups
+
+# Restore a specific version
+recovery-agent restore ~/Backups/backup_20260524_120000_123456 ~/myapp_restored
+```
+
+### Find recently deleted files
+
+```bash
+# Check trash and temp dirs for files deleted in the last 2 hours
+recovery-agent scan --hours 2
+
+# Search for specific file types that may have been recently lost
+recovery-agent scan ~/Downloads -e docx,xlsx,pptx --no-trash --no-temp
+```
+
+## Edge Cases and Limitations
+
+### File Carving
+
+- **Raw device access** requires root/sudo (e.g. `sudo recovery-agent carve /dev/disk4`)
+- **Large disk images** (>512 MB) are processed in 64 MB overlapping chunks — files spanning chunk boundaries at exactly the overlap seam may occasionally be missed
+- **ZIP and DOCX** share the same magic bytes (`PK\x03\x04`), so ZIP-based formats (DOCX, XLSX, PPTX, JAR) may be detected as both
+- **Files without footers** (MP3, ZIP, BMP, SQLite) are carved up to their max size limit, so the extracted file may contain trailing garbage — the `is_complete` field in results reflects this
+- **Encrypted or compressed disk images** must be decrypted/decompressed before carving
+
+### Scanner
+
+- **macOS Trash** at `~/.Trash` is scanned; per-volume trashes at `/Volumes/<name>/.Trashes` are included if accessible
+- **Linux Trash** follows the XDG spec (`~/.local/share/Trash/files`)
+- **Symlinks** are not followed to avoid infinite loops
+- **Permission-denied** directories are silently skipped — run with elevated privileges if needed
+- **Scanning large directory trees** (e.g. `/`) can be slow; scope the scan path to the relevant directory
+
+### Integrity Checker
+
+- **Manifests use absolute paths** — if you move the directory after generating a manifest, verification will report all files as missing. Regenerate the manifest after moving files.
+- **Zero-byte files** are flagged by `check` but may be intentional (e.g. `__init__.py`)
+- **Hash algorithm choice**: SHA-256 (default) is recommended for integrity; MD5 is faster but cryptographically broken; SHA-1 is a middle ground
+
+### Backup / Restore
+
+- **Backups preserve directory structure** and file metadata (timestamps, permissions via `shutil.copy2`)
+- **Each backup is a full copy**, not incremental — large directories will consume proportional disk space per version
+- **Restore verifies checksums by default** — use `--no-verify` to skip if speed is critical
+- **Backup manifests** are stored as `backup_manifest.json` inside each versioned backup directory
+- **Cross-platform paths**: backups created on macOS may have path issues if restored on Windows (and vice versa) due to path separator differences
+
 ## Project Structure
 
 ```
